@@ -1,16 +1,18 @@
-"""Bridge eBay saved-search alert emails into ntfy pushes.
+"""Bridge saved-search alert emails (eBay, GovDeals, Public Surplus) into ntfy pushes.
 
 Polls Gmail via IMAP - read-only (BODY.PEEK + readonly mailbox select, so
 nothing ever gets marked as read or otherwise modified) - for recent emails
-from eBay, matches subject/body against the same GPU candidate keyword list
-used by reddit_watch.py, and forwards new ones to ntfy so eBay + Reddit
-alerts land in one place on your phone.
+from any of SENDER_DOMAINS, matches subject/body against the same GPU
+candidate keyword list used by reddit_watch.py, and forwards new ones to
+ntfy so every source lands in one place on your phone.
 
 Setup:
 1. Turn on 2-Step Verification: https://myaccount.google.com/security
 2. Create an App Password: https://myaccount.google.com/apppasswords
 3. Add "gmail_address" and "gmail_app_password" to config.json
-4. python email_watch.py check
+4. Set up saved searches with email alerts on each site (eBay, GovDeals,
+   Public Surplus) for the cards you care about
+5. python email_watch.py check
 """
 import email
 import imaplib
@@ -24,6 +26,28 @@ from gpu_tracker import load_candidates, load_config, send_ntfy
 BASE_DIR = Path(__file__).parent
 SEEN_IDS_PATH = BASE_DIR / "data" / "email_seen_ids.txt"
 LOOKBACK_DAYS = 3
+
+SOURCE_LABELS = {
+    "ebay.com": "eBay",
+    "govdeals.com": "GovDeals",
+    "publicsurplus.com": "Public Surplus",
+}
+
+
+def source_label_for(sender):
+    sender_lower = sender.lower()
+    for domain, label in SOURCE_LABELS.items():
+        if domain in sender_lower:
+            return label
+    return "Unknown source"
+
+
+def build_from_search(domains):
+    clauses = [f'FROM "{d}"' for d in domains]
+    while len(clauses) > 1:
+        a, b = clauses.pop(), clauses.pop()
+        clauses.append(f"(OR {b} {a})")
+    return clauses[0]
 
 BRAND_STRIP = {"nvidia", "tesla", "quadro", "instinct", "grid", "pro", "amd", "arc", "geforce"}
 DROP_TOKENS = {"+", "adapter", "baseboard"}
@@ -104,7 +128,8 @@ def cmd_check(args):
     mail.login(address, app_password)
     mail.select("INBOX", readonly=True)
 
-    _, data = mail.search(None, f'(FROM "ebay.com" SINCE {since})')
+    from_clause = build_from_search(SOURCE_LABELS.keys())
+    _, data = mail.search(None, f"({from_clause} SINCE {since})")
     ids = data[0].split() if data and data[0] else []
 
     new_matches = 0
@@ -122,34 +147,35 @@ def cmd_check(args):
         haystack = f"{subject} {body}".lower()
 
         matched_card = next((card for kw, card in keyword_index.items() if kw in haystack), None)
+        sender = decode_mime_str(msg.get("From", ""))
+        source = source_label_for(sender)
 
         # Forward if we matched a candidate keyword, or it looks like a saved-search
-        # alert at all (eBay's exact wording may need tuning after seeing real examples)
+        # alert at all (each site's exact wording may need tuning after seeing real examples)
         should_forward = args.calibrate or matched_card or "saved search" in haystack
         if should_forward:
             new_matches += 1
-            title = f"eBay: {matched_card}" if matched_card else "eBay email (calibrating)"
-            sender = decode_mime_str(msg.get("From", ""))
+            title = f"{source}: {matched_card}" if matched_card else f"{source} email (calibrating)"
             send_ntfy(ntfy_topic, title, f"From: {sender}\nSubject: {subject or '(no subject)'}")
 
         save_seen_id(message_id)
 
     mail.logout()
     if new_matches == 0:
-        print("No new matching eBay emails this run.")
+        print("No new matching emails this run.")
     else:
-        print(f"Forwarded {new_matches} new eBay alert(s) to ntfy.")
+        print(f"Forwarded {new_matches} new alert(s) to ntfy.")
 
 
 def main():
     import argparse
 
-    parser = argparse.ArgumentParser(description="Forward eBay saved-search emails to ntfy")
+    parser = argparse.ArgumentParser(description="Forward eBay/GovDeals/Public Surplus saved-search emails to ntfy")
     sub = parser.add_subparsers(dest="command", required=True)
-    p_check = sub.add_parser("check", help="Run one pass over recent eBay emails")
+    p_check = sub.add_parser("check", help="Run one pass over recent emails")
     p_check.add_argument(
         "--calibrate", action="store_true",
-        help="Forward every eBay email regardless of keyword match, to help identify the real saved-search alert format"
+        help="Forward every matching-domain email regardless of keyword match, to help identify each site's real alert format"
     )
     p_check.set_defaults(func=cmd_check)
     args = parser.parse_args()
