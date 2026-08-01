@@ -2,5 +2,7 @@
   "client_id": "your-reddit-app-client-id",
   "client_secret": "your-reddit-app-secret",
   "user_agent": "gpu-price-watcher (personal use script) by u/YOUR_REDDIT_USERNAME",
-  "ntfy_topic": "your-private-ntfy-topic-name"
+  "ntfy_topic": "your-private-ntfy-topic-name",
+  "gmail_address": "you@gmail.com",
+  "gmail_app_password": "16-char-app-password-no-spaces"
 }

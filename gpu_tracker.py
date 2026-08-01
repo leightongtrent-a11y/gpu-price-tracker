@@ -17,6 +17,7 @@ were cheaper).
 import argparse
 import csv
 import datetime as dt
+import json
 from pathlib import Path
 
 import openpyxl
@@ -25,6 +26,7 @@ BASE_DIR = Path(__file__).parent
 WORKBOOK_PATH = BASE_DIR / "data" / "gpu-candidates-r740xd-v2.xlsx"
 HISTORY_CSV = BASE_DIR / "data" / "price_history.csv"
 HISTORY_HEADERS = ["timestamp", "card", "source", "price_usd", "note"]
+CONFIG_PATH = BASE_DIR / "config.json"
 
 SEED_SOURCES = {
     "Price USD E-Bay": "eBay",
@@ -77,13 +79,41 @@ def read_history():
         return list(csv.DictReader(f))
 
 
+def load_config():
+    """Optional - the tracker works fine standalone with no config.json at all."""
+    if not CONFIG_PATH.exists():
+        return {}
+    return json.loads(CONFIG_PATH.read_text())
+
+
+def send_ntfy(topic, title, message, url=None):
+    import urllib.request
+
+    headers = {"Title": title.encode("utf-8")}
+    if url:
+        headers["Click"] = url
+    req = urllib.request.Request(
+        f"https://ntfy.sh/{topic}", data=message.encode("utf-8"), headers=headers, method="POST"
+    )
+    urllib.request.urlopen(req, timeout=10)
+
+
 def cmd_add(args):
     ensure_seeded()
+    prior = latest_prices().get(args.card, {})
+    prior_best = min((price for price, _ in prior.values()), default=None)
+
     timestamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     with HISTORY_CSV.open("a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow([timestamp, args.card, args.source, args.price, args.note or ""])
     print(f"Logged: {args.card} | {args.source} | ${args.price:.2f} @ {timestamp}")
+
+    is_new_low = prior_best is None or args.price < prior_best
+    topic = load_config().get("ntfy_topic")
+    if is_new_low and topic:
+        detail = f"was ${prior_best:.2f}" if prior_best is not None else "first price logged"
+        send_ntfy(topic, f"New low: {args.card}", f"${args.price:.2f} on {args.source} ({detail})")
 
 
 def latest_prices():
