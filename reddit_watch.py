@@ -20,7 +20,7 @@ from pathlib import Path
 
 import praw
 
-from gpu_tracker import load_candidates
+from gpu_tracker import load_candidates, send_ntfy
 
 BASE_DIR = Path(__file__).parent
 CONFIG_PATH = BASE_DIR / "config.json"
@@ -66,18 +66,6 @@ def save_seen_id(post_id):
         f.write(post_id + "\n")
 
 
-def send_ntfy(topic, title, message, url=None):
-    import urllib.request
-
-    headers = {"Title": title.encode("utf-8")}
-    if url:
-        headers["Click"] = url
-    req = urllib.request.Request(
-        f"https://ntfy.sh/{topic}", data=message.encode("utf-8"), headers=headers, method="POST"
-    )
-    urllib.request.urlopen(req, timeout=10)
-
-
 def build_keyword_index():
     _, rows = load_candidates()
     index = {}
@@ -88,6 +76,9 @@ def build_keyword_index():
 
 def cmd_check(args):
     config = load_config()
+    if not config.get("client_id") or not config.get("client_secret"):
+        print("No Reddit client_id/client_secret in config.json yet (still pending review) - skipping this run.")
+        return
     reddit = praw.Reddit(
         client_id=config["client_id"],
         client_secret=config["client_secret"],
